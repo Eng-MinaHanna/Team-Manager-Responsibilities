@@ -107,6 +107,23 @@
   select.prioSel, .addbox select{background:var(--surface); border:1px solid var(--border); color:var(--text);
     border-radius:10px; padding:8px 10px; font-family:inherit; font-size:.92rem;}
   .addbox select{border-radius:var(--radius);}
+  .drag-handle{flex:0 0 auto; cursor:grab; touch-action:none; user-select:none; -webkit-user-select:none;
+    color:var(--muted); font-size:1.25rem; line-height:1; padding:6px 4px; border-radius:8px;}
+  .drag-handle:hover{color:var(--text); background:var(--surface2);}
+  .drag-handle:active{cursor:grabbing;}
+  .card.drag-source{opacity:.35;}
+  .drag-clone{position:fixed; z-index:1000; pointer-events:none; margin:0;
+    box-shadow:0 14px 34px rgba(0,0,0,.55); transform:rotate(-1deg); opacity:.96;}
+  .drop-placeholder{border:2px dashed var(--accent); border-radius:var(--radius);
+    background:rgba(46,163,107,.10); margin-bottom:12px;}
+  .prio-section{margin-bottom:18px;}
+  .prio-section > h2{font-size:1rem; margin:0 2px 10px; display:flex; align-items:center; gap:8px;}
+  .prio-section .section-cards{min-height:14px; border-radius:var(--radius);}
+  .prio-section.drop-target .section-cards{outline:2px dashed var(--accent2); outline-offset:4px;}
+  .section-empty{color:var(--muted); font-size:.88rem; text-align:center; padding:14px;
+    border:1px dashed var(--border); border-radius:var(--radius); margin-bottom:12px;}
+  .drag-hint{color:var(--muted); font-size:.88rem; margin:-6px 2px 14px;}
+  body.dragging{cursor:grabbing; user-select:none; -webkit-user-select:none;}
 </style>
 </head>
 <body>
@@ -203,6 +220,22 @@ function tmrSortMissions(items) {
     if (oa !== ob) return oa - ob;                         // manual order
     return String(a.createdAt || "").localeCompare(String(b.createdAt || ""));
   });
+}
+function tmrApplyDropOrder(items, layout) {
+  // layout: [{id, priority}] in final visual order (undone missions).
+  // Assigns sequential order + priority from the section each item
+  // landed in, so dropping into another priority section re-prioritises.
+  var byId = {};
+  items.forEach(function (i) { byId[i.id] = i; });
+  var seen = {};
+  layout.forEach(function (entry, idx) {
+    var it = byId[entry.id];
+    if (!it || seen[entry.id]) return;
+    seen[entry.id] = true;
+    if (tmrValidPriority(entry.priority)) it.priority = entry.priority;
+    it.order = idx;
+  });
+  return items;
 }
 function tmrNormalize(db) {
   // Backfill priority/order on old saves & imports; seed missions get
@@ -328,16 +361,17 @@ function tmrValidDb(db) {
       : current === "aim" ? "اكتب هدف عام جديد..."
       : current === "goals" ? "اكتب هدف جديد..." : "اكتب مهمة جديدة...";
 
-    if (!items.length) {
+    if (!items.length && current !== "missions") {
       listEl.innerHTML = '<div class="empty">مافيش عناصر هنا لسه — ضيف أول عنصر من فوق.</div>';
       return;
     }
-    listEl.innerHTML = items.map(function (it) {
+    function cardHtml(it) {
       var done = !!it.completedAt;
       var isMission = current === "missions";
       var pr = TMR_PRIORITIES[tmrPriorityRank(it.priority)];
       return '<div class="card' + (done ? " done" : "") + (isMission ? " p-" + pr.id : "") + '" data-id="' + tmrEscape(it.id) + '">' +
         '<div class="row">' +
+          (isMission && !done ? '<span class="drag-handle" title="اسحب للترتيب" aria-label="اسحب للترتيب">⠿</span>' : "") +
           '<input type="checkbox" class="chk"' + (done ? " checked" : "") + ' title="اتعملت">' +
           '<div class="text">' + tmrEscape(it.text) + "</div>" +
           (isMission ? '<span class="prio prio-' + pr.id + '">' + pr.icon + " " + pr.label + "</span>" : "") +
@@ -357,7 +391,31 @@ function tmrValidDb(db) {
           '<button class="noteBtn">📝 ملاحظات</button>' +
           '<button class="del">🗑 حذف</button>' +
         "</div></div>";
-    }).join("");
+    }
+    if (current === "missions") {
+      var undone = items.filter(function (i) { return !i.completedAt; });
+      var doneItems = items.filter(function (i) { return !!i.completedAt; });
+      var groups = prioFilter === "all" ? TMR_PRIORITIES
+        : TMR_PRIORITIES.filter(function (pp) { return pp.id === prioFilter; });
+      var html = '<p class="drag-hint">⠿ اسحب المهمة من العلامة دي ورتّبها زي ما تحب — واسحبها لقسم أولوية تاني لو عايز تغيّر أولويتها.</p>';
+      groups.forEach(function (pp) {
+        var inGroup = undone.filter(function (i) { return i.priority === pp.id; });
+        html += '<section class="prio-section" data-prio="' + pp.id + '">' +
+          "<h2>" + pp.icon + " أولوية " + pp.label + " (" + inGroup.length + ")</h2>" +
+          '<div class="section-cards">' +
+          (inGroup.length ? inGroup.map(cardHtml).join("")
+            : '<div class="section-empty">مافيش مهام هنا — اسحب مهمة وحطها هنا</div>') +
+          "</div></section>";
+      });
+      if (doneItems.length) {
+        html += '<section class="prio-section done-section"><h2>✅ اتعملت (' + doneItems.length + ')</h2>' +
+          '<div class="section-cards">' + doneItems.map(cardHtml).join("") + "</div></section>";
+      }
+      if (!items.length) html += '<div class="empty">مافيش عناصر هنا لسه — ضيف أول عنصر من فوق.</div>';
+      listEl.innerHTML = html;
+    } else {
+      listEl.innerHTML = items.map(cardHtml).join("");
+    }
 
     Array.prototype.forEach.call(listEl.querySelectorAll(".card"), function (card) {
       var id = card.getAttribute("data-id");
@@ -387,6 +445,10 @@ function tmrValidDb(db) {
       var up = card.querySelector(".upBtn"), dn = card.querySelector(".downBtn");
       if (up) up.addEventListener("click", function () { move(-1); });
       if (dn) dn.addEventListener("click", function () { move(1); });
+      var handle = card.querySelector(".drag-handle");
+      if (handle) handle.addEventListener("pointerdown", function (ev) {
+        startDrag(ev, card, item);
+      });
       card.querySelector(".del").addEventListener("click", function () {
         if (confirm("متأكد إنك عايز تحذف العنصر ده؟")) {
           db.tabs[current] = allItems.filter(function (i) { return i.id !== id; });
@@ -404,6 +466,107 @@ function tmrValidDb(db) {
         });
       });
     });
+  }
+
+
+  function startDrag(ev, card, item) {
+    if (ev.button !== undefined && ev.button !== 0) return;
+    ev.preventDefault();
+    var startX = ev.clientX, startY = ev.clientY;
+    var rect = card.getBoundingClientRect();
+    var offsetX = startX - rect.left, offsetY = startY - rect.top;
+    var clone = null, placeholder = null, active = false;
+    var pointerId = ev.pointerId;
+
+    function onMove(e) {
+      if (e.pointerId !== pointerId) return;
+      if (!active) {
+        if (Math.abs(e.clientX - startX) + Math.abs(e.clientY - startY) < 6) return;
+        active = true;
+        document.body.classList.add("dragging");
+        clone = card.cloneNode(true);
+        clone.classList.add("drag-clone");
+        clone.style.width = rect.width + "px";
+        document.body.appendChild(clone);
+        placeholder = document.createElement("div");
+        placeholder.className = "drop-placeholder";
+        placeholder.style.height = rect.height + "px";
+        card.parentNode.insertBefore(placeholder, card);
+        card.classList.add("drag-source");
+        card.style.display = "none";
+      }
+      e.preventDefault();
+      clone.style.left = (e.clientX - offsetX) + "px";
+      clone.style.top = (e.clientY - offsetY) + "px";
+      // auto-scroll near viewport edges (helps long lists on touch)
+      if (e.clientY < 70) window.scrollBy(0, -14);
+      else if (e.clientY > window.innerHeight - 70) window.scrollBy(0, 14);
+      positionPlaceholder(e.clientX, e.clientY);
+    }
+
+    function positionPlaceholder(x, y) {
+      var els = document.elementsFromPoint(x, y);
+      var targetCard = null, section = null;
+      for (var i = 0; i < els.length; i++) {
+        if (!targetCard && els[i].classList && els[i].classList.contains("card") &&
+            els[i] !== card && els[i].closest(".prio-section[data-prio]")) targetCard = els[i];
+        if (!section && els[i].classList && els[i].classList.contains("prio-section") &&
+            els[i].getAttribute("data-prio")) section = els[i];
+        if (targetCard && section) break;
+      }
+      Array.prototype.forEach.call(listEl.querySelectorAll(".prio-section.drop-target"),
+        function (sec) { sec.classList.remove("drop-target"); });
+      if (targetCard) {
+        var r = targetCard.getBoundingClientRect();
+        var before = y < r.top + r.height / 2;
+        targetCard.parentNode.insertBefore(placeholder, before ? targetCard : targetCard.nextSibling);
+        var sec2 = targetCard.closest(".prio-section");
+        if (sec2) sec2.classList.add("drop-target");
+      } else if (section) {
+        var cardsBox = section.querySelector(".section-cards");
+        var emptyNote = cardsBox.querySelector(".section-empty");
+        if (emptyNote) emptyNote.style.display = "none";
+        cardsBox.appendChild(placeholder);
+        section.classList.add("drop-target");
+      }
+    }
+
+    function finish(commit) {
+      document.removeEventListener("pointermove", onMove);
+      document.removeEventListener("pointerup", onUp);
+      document.removeEventListener("pointercancel", onCancel);
+      document.body.classList.remove("dragging");
+      if (!active) return;
+      if (clone) clone.remove();
+      if (commit && placeholder && placeholder.parentNode) {
+        // Final visual layout: walk priority sections in order; the
+        // placeholder marks the dragged item's new home.
+        var layout = [];
+        Array.prototype.forEach.call(
+          listEl.querySelectorAll(".prio-section[data-prio]"), function (sec) {
+            var prio = sec.getAttribute("data-prio");
+            Array.prototype.forEach.call(sec.querySelectorAll(".card, .drop-placeholder"),
+              function (el) {
+                if (el === placeholder) layout.push({ id: item.id, priority: prio });
+                else if (el !== card) layout.push({ id: el.getAttribute("data-id"), priority: prio });
+              });
+          });
+        // Items hidden by the priority filter keep their place after.
+        var inLayout = {};
+        layout.forEach(function (l) { inLayout[l.id] = true; });
+        tmrSortMissions(db.tabs.missions).forEach(function (i) {
+          if (!i.completedAt && !inLayout[i.id]) layout.push({ id: i.id, priority: i.priority });
+        });
+        tmrApplyDropOrder(db.tabs.missions, layout);
+        save();
+      }
+      render();
+    }
+    function onUp(e) { if (e.pointerId === pointerId) finish(true); }
+    function onCancel(e) { if (e.pointerId === pointerId) finish(false); }
+    document.addEventListener("pointermove", onMove, { passive: false });
+    document.addEventListener("pointerup", onUp);
+    document.addEventListener("pointercancel", onCancel);
   }
 
   function editArea(card, initial, onSave) {
