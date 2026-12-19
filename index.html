@@ -93,6 +93,20 @@
   .tools button{background:var(--surface2); color:var(--text);
                 border:1px solid var(--border); font-weight:500; font-size:.92rem;}
   footer{color:var(--muted); font-size:.82rem; text-align:center; margin-top:18px;}
+  .prio{display:inline-block; padding:2px 10px; border-radius:99px; font-size:.8rem; font-weight:700;}
+  .prio-high{background:#4a1f1f; color:#ff9a94; border:1px solid #8a3532;}
+  .prio-medium{background:#4a3a14; color:#ffd479; border:1px solid #8a6d2a;}
+  .prio-low{background:#1d3049; color:#9ec7f5; border:1px solid #33587f;}
+  .card.p-high{border-inline-start:5px solid #d9534f;}
+  .card.p-medium{border-inline-start:5px solid #e0a800;}
+  .card.p-low{border-inline-start:5px solid #3b82c4;}
+  .filters{display:flex; gap:6px; flex-wrap:wrap; margin-bottom:14px;}
+  .filters button{background:var(--surface); border:1px solid var(--border); color:var(--muted);
+    border-radius:99px; padding:7px 16px; cursor:pointer; font-family:inherit; font-size:.92rem; font-weight:600;}
+  .filters button.active{background:var(--accent2); color:#fff; border-color:var(--accent2);}
+  select.prioSel, .addbox select{background:var(--surface); border:1px solid var(--border); color:var(--text);
+    border-radius:10px; padding:8px 10px; font-family:inherit; font-size:.92rem;}
+  .addbox select{border-radius:var(--radius);}
 </style>
 </head>
 <body>
@@ -110,8 +124,14 @@
 
 <div class="addbox">
   <input id="newText" type="text" placeholder="اكتب عنصر جديد هنا...">
+  <select id="newPrio" title="الأولوية">
+    <option value="high">🔴 عالية</option>
+    <option value="medium" selected>🟡 متوسطة</option>
+    <option value="low">🔵 منخفضة</option>
+  </select>
   <button id="addBtn">إضافة +</button>
 </div>
+<div class="filters" id="prioFilters"></div>
 
 <main id="list"></main>
 
@@ -147,22 +167,66 @@ var TMR_MISSIONS = [
   "خطة وسياسة راوند 11 مع الجدول بتاعها",
   "مراجعة جوائز راوند 9، ومراجعة البوست والتأكد من حصولهم عليها"
 ];
-function tmrItem(text, notes, createdAt) {
+var TMR_PRIORITIES = [
+  { id: "high", label: "عالية", icon: "🔴", rank: 0 },
+  { id: "medium", label: "متوسطة", icon: "🟡", rank: 1 },
+  { id: "low", label: "منخفضة", icon: "🔵", rank: 2 }
+];
+// Default priority per seeded mission (same order as TMR_MISSIONS):
+// time-bound between-terms / round-11 / awards work = high.
+var TMR_MISSION_PRIORITY = ["high","high","medium","high","medium","medium","low","medium","low","medium","high","high","high"];
+function tmrPriorityRank(p) {
+  for (var i = 0; i < TMR_PRIORITIES.length; i++)
+    if (TMR_PRIORITIES[i].id === p) return TMR_PRIORITIES[i].rank;
+  return 1;
+}
+function tmrValidPriority(p) { return p === "high" || p === "medium" || p === "low"; }
+function tmrItem(text, notes, createdAt, priority, order) {
   return {
     id: "id-" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36),
     text: text,
     notes: notes || "",
     createdAt: createdAt || new Date().toISOString(),
-    completedAt: null
+    completedAt: null,
+    priority: tmrValidPriority(priority) ? priority : "medium",
+    order: typeof order === "number" ? order : 0
   };
+}
+function tmrSortMissions(items) {
+  return items.slice().sort(function (a, b) {
+    var da = a.completedAt ? 1 : 0, db2 = b.completedAt ? 1 : 0;
+    if (da !== db2) return da - db2;                       // done sinks last
+    var pa = tmrPriorityRank(a.priority), pb = tmrPriorityRank(b.priority);
+    if (pa !== pb) return pa - pb;                         // priority first
+    var oa = typeof a.order === "number" ? a.order : 0;
+    var ob = typeof b.order === "number" ? b.order : 0;
+    if (oa !== ob) return oa - ob;                         // manual order
+    return String(a.createdAt || "").localeCompare(String(b.createdAt || ""));
+  });
+}
+function tmrNormalize(db) {
+  // Backfill priority/order on old saves & imports; seed missions get
+  // their sensible defaults by matching text.
+  if (!tmrValidDb(db)) return db;
+  TMR_TABS.forEach(function (t) {
+    db.tabs[t.id].forEach(function (it, idx) {
+      if (!tmrValidPriority(it.priority)) {
+        var si = t.id === "missions" ? TMR_MISSIONS.indexOf(it.text) : -1;
+        it.priority = si >= 0 ? TMR_MISSION_PRIORITY[si] : "medium";
+      }
+      if (typeof it.order !== "number") it.order = idx;
+    });
+  });
+  db.version = 2;
+  return db;
 }
 function tmrSeed() {
   var meetingNotes = "محتويات الاجتماع:\n" +
     TMR_MISSIONS.map(function (m, i) { return (i + 1) + ". " + m; }).join("\n") +
     "\n\nتارجت العدد";
-  var db = { seeded: true, version: 1, tabs: { meetings: [], missions: [], goals: [], aim: [] } };
+  var db = { seeded: true, version: 2, tabs: { meetings: [], missions: [], goals: [], aim: [] } };
   db.tabs.meetings.push(tmrItem("Meeting No. 1", meetingNotes, TMR_SEED_DATE));
-  TMR_MISSIONS.forEach(function (m) { db.tabs.missions.push(tmrItem(m, "", TMR_SEED_DATE)); });
+  TMR_MISSIONS.forEach(function (m, i) { db.tabs.missions.push(tmrItem(m, "", TMR_SEED_DATE, TMR_MISSION_PRIORITY[i], i)); });
   db.tabs.goals.push(tmrItem("تارجت العدد", "الهدف العام لعدد الطلاب المطلوب الوصول له.", TMR_SEED_DATE));
   db.tabs.goals.push(tmrItem("تحقيق تارجت أعداد الطلاب من الجامعة مقارنة بالسنة اللي قبلها", "", TMR_SEED_DATE));
   db.tabs.goals.push(tmrItem("إطلاق راوند 11 بالخطة والسياسة والجدول بتاعها", "", TMR_SEED_DATE));
@@ -198,11 +262,12 @@ function tmrValidDb(db) {
   var db = null;
   try {
     var raw = localStorage.getItem(KEY);
-    if (raw) { var parsed = JSON.parse(raw); if (tmrValidDb(parsed)) db = parsed; }
+    if (raw) { var parsed = JSON.parse(raw); if (tmrValidDb(parsed)) db = tmrNormalize(parsed); }
   } catch (e) { db = null; }
   if (!db) { db = tmrSeed(); save(); }
 
   var current = "missions";
+  var prioFilter = "all";
   var tabsEl = document.getElementById("tabs");
   var listEl = document.getElementById("list");
   var newTextEl = document.getElementById("newText");
@@ -229,10 +294,32 @@ function tmrValidDb(db) {
     });
   }
 
+  function renderFilters() {
+    var el = document.getElementById("prioFilters");
+    if (current !== "missions") { el.innerHTML = ""; return; }
+    var opts = [{ id: "all", label: "الكل" }].concat(TMR_PRIORITIES.map(function (p) {
+      return { id: p.id, label: p.icon + " " + p.label };
+    }));
+    el.innerHTML = opts.map(function (o) {
+      var n = o.id === "all" ? db.tabs.missions.length
+        : db.tabs.missions.filter(function (i) { return i.priority === o.id; }).length;
+      return '<button data-f="' + o.id + '"' + (prioFilter === o.id ? ' class="active"' : "") +
+        ">" + o.label + " (" + n + ")</button>";
+    }).join("");
+    Array.prototype.forEach.call(el.querySelectorAll("button"), function (b) {
+      b.addEventListener("click", function () { prioFilter = b.getAttribute("data-f"); render(); });
+    });
+  }
+
   function render() {
     renderTabs();
-    var items = db.tabs[current];
-    var p = tmrProgress(items);
+    renderFilters();
+    document.getElementById("newPrio").style.display = current === "missions" ? "" : "none";
+    var allItems = db.tabs[current];
+    var items = current === "missions"
+      ? tmrSortMissions(allItems).filter(function (i) { return prioFilter === "all" || i.priority === prioFilter; })
+      : allItems;
+    var p = tmrProgress(allItems);
     document.getElementById("summaryText").textContent =
       "اتعمل " + p.done + " من " + p.total;
     document.getElementById("summaryBar").style.width =
@@ -247,16 +334,25 @@ function tmrValidDb(db) {
     }
     listEl.innerHTML = items.map(function (it) {
       var done = !!it.completedAt;
-      return '<div class="card' + (done ? " done" : "") + '" data-id="' + tmrEscape(it.id) + '">' +
+      var isMission = current === "missions";
+      var pr = TMR_PRIORITIES[tmrPriorityRank(it.priority)];
+      return '<div class="card' + (done ? " done" : "") + (isMission ? " p-" + pr.id : "") + '" data-id="' + tmrEscape(it.id) + '">' +
         '<div class="row">' +
           '<input type="checkbox" class="chk"' + (done ? " checked" : "") + ' title="اتعملت">' +
           '<div class="text">' + tmrEscape(it.text) + "</div>" +
+          (isMission ? '<span class="prio prio-' + pr.id + '">' + pr.icon + " " + pr.label + "</span>" : "") +
         "</div>" +
         '<div class="meta"><span>📅 دخلت: ' + tmrEscape(fmt(it.createdAt)) + "</span>" +
           (done ? '<span class="doneat">✅ اتعملت: ' + tmrEscape(fmt(it.completedAt)) + "</span>" : "") +
         "</div>" +
         '<div class="notes">' + tmrEscape(it.notes) + "</div>" +
         '<div class="actions">' +
+          (isMission ?
+            '<select class="prioSel" title="الأولوية">' + TMR_PRIORITIES.map(function (pp) {
+              return '<option value="' + pp.id + '"' + (it.priority === pp.id ? " selected" : "") + ">" + pp.icon + " " + pp.label + "</option>";
+            }).join("") + "</select>" +
+            '<button class="upBtn" title="طلّع لفوق جوه نفس الأولوية">⬆</button>' +
+            '<button class="downBtn" title="نزّل لتحت جوه نفس الأولوية">⬇</button>' : "") +
           '<button class="editBtn">✏️ تعديل</button>' +
           '<button class="noteBtn">📝 ملاحظات</button>' +
           '<button class="del">🗑 حذف</button>' +
@@ -265,13 +361,35 @@ function tmrValidDb(db) {
 
     Array.prototype.forEach.call(listEl.querySelectorAll(".card"), function (card) {
       var id = card.getAttribute("data-id");
-      var item = items.filter(function (i) { return i.id === id; })[0];
+      var item = allItems.filter(function (i) { return i.id === id; })[0];
       card.querySelector(".chk").addEventListener("change", function (ev) {
         tmrToggle(item, ev.target.checked); save(); render();
       });
+      var prioSel = card.querySelector(".prioSel");
+      if (prioSel) prioSel.addEventListener("change", function () {
+        item.priority = prioSel.value;
+        // land at end of the new priority group
+        var peers = db.tabs.missions.filter(function (i) { return i.priority === item.priority && i.id !== id; });
+        item.order = peers.length ? Math.max.apply(null, peers.map(function (i) { return i.order || 0; })) + 1 : 0;
+        save(); render();
+      });
+      function move(dir) {
+        var sorted = tmrSortMissions(db.tabs.missions).filter(function (i) {
+          return i.priority === item.priority && !i.completedAt === !item.completedAt;
+        });
+        var idx = sorted.indexOf(item), j = idx + dir;
+        if (idx < 0 || j < 0 || j >= sorted.length) return;
+        var other = sorted[j], tmp = item.order;
+        item.order = other.order; other.order = tmp;
+        if (item.order === other.order) item.order += dir * 0.5;
+        save(); render();
+      }
+      var up = card.querySelector(".upBtn"), dn = card.querySelector(".downBtn");
+      if (up) up.addEventListener("click", function () { move(-1); });
+      if (dn) dn.addEventListener("click", function () { move(1); });
       card.querySelector(".del").addEventListener("click", function () {
         if (confirm("متأكد إنك عايز تحذف العنصر ده؟")) {
-          db.tabs[current] = items.filter(function (i) { return i.id !== id; });
+          db.tabs[current] = allItems.filter(function (i) { return i.id !== id; });
           save(); render();
         }
       });
@@ -307,7 +425,10 @@ function tmrValidDb(db) {
   function addItem() {
     var v = newTextEl.value.trim();
     if (!v) return;
-    db.tabs[current].unshift(tmrItem(v, ""));
+    var pr = current === "missions" ? document.getElementById("newPrio").value : "medium";
+    var peers = db.tabs[current].filter(function (i) { return i.priority === pr; });
+    var ord = peers.length ? Math.min.apply(null, peers.map(function (i) { return i.order || 0; })) - 1 : 0;
+    db.tabs[current].unshift(tmrItem(v, "", null, pr, ord));
     newTextEl.value = ""; save(); render();
   }
   document.getElementById("addBtn").addEventListener("click", addItem);
@@ -332,7 +453,7 @@ function tmrValidDb(db) {
         var parsed = JSON.parse(reader.result);
         if (!tmrValidDb(parsed)) { alert("الملف ده مش نسخة احتياطية صالحة."); return; }
         if (confirm("الاستيراد هيستبدل البيانات الحالية كلها. متأكد؟")) {
-          db = parsed; save(); render();
+          db = tmrNormalize(parsed); save(); render();
           alert("تم الاستيراد بنجاح ✅");
         }
       } catch (e) { alert("حصلت مشكلة في قراءة الملف."); }
