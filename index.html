@@ -124,6 +124,16 @@
     border:1px dashed var(--border); border-radius:var(--radius); margin-bottom:12px;}
   .drag-hint{color:var(--muted); font-size:.88rem; margin:-6px 2px 14px;}
   body.dragging{cursor:grabbing; user-select:none; -webkit-user-select:none;}
+  .syncbar{display:flex; gap:8px; align-items:center; justify-content:center; flex-wrap:wrap;
+    background:var(--surface); border:1px solid var(--border); border-radius:var(--radius);
+    padding:10px 12px; margin-top:14px; font-size:.92rem;}
+  .syncbar .status{color:var(--muted);}
+  .syncbar .status.ok{color:var(--accent);}
+  .syncbar .status.warn{color:#ffd479;}
+  .syncbar button, .syncbar a{background:var(--surface2); color:var(--text); border:1px solid var(--border);
+    border-radius:9px; padding:7px 14px; cursor:pointer; font-family:inherit; font-size:.9rem; text-decoration:none;}
+  .syncbar button.primary{background:var(--accent2); color:#fff; border-color:var(--accent2); font-weight:700;}
+  .syncbar [hidden]{display:none !important;}
 </style>
 </head>
 <body>
@@ -131,6 +141,15 @@
   <h1>Team Manager Responsibilities</h1>
   <p>مسؤوليات مدير الفريق — اجتماعات، مهام، أهداف، والهدف العام</p>
 </header>
+
+<div class="syncbar" id="syncBar">
+  <span class="status" id="syncStatus">الحفظ المحلي شغال على الجهاز ده — سجّل دخول بجوجل للمزامنة بين الفون واللاب</span>
+  <button id="loginBtn" class="primary">تسجيل الدخول بجوجل للمزامنة</button>
+  <span id="userEmail" hidden></span>
+  <button id="syncNowBtn" hidden>🔄 مزامنة الآن</button>
+  <a id="sheetLink" target="_blank" rel="noopener" hidden>فتح الشيت بتاعي</a>
+  <button id="logoutBtn" hidden>تسجيل الخروج</button>
+</div>
 
 <nav class="tabs" id="tabs"></nav>
 
@@ -157,8 +176,9 @@
   <button id="importBtn">⬆ استيراد نسخة احتياطية</button>
   <input id="importFile" type="file" accept="application/json" hidden>
 </div>
-<footer>البيانات بتتحفظ في متصفح الجهاز ده بس (localStorage) — استخدم التصدير والاستيراد للنقل أو النسخ الاحتياطي.</footer>
+<footer>البيانات بتتحفظ محلياً على الجهاز، ولو سجّلت دخول بجوجل بتتزامن تلقائياً على شيت خاص بيك «Team Manager Responsibilities — بياناتي» فتلاقيها على الفون واللاب.</footer>
 
+<script src="https://accounts.google.com/gsi/client" async defer></script>
 <script>
 // === CORE START ===
 // Pure data logic (no DOM) so it can be tested headlessly.
@@ -251,13 +271,14 @@ function tmrNormalize(db) {
     });
   });
   db.version = 2;
+  if (!db.updatedAt) db.updatedAt = TMR_SEED_DATE;
   return db;
 }
 function tmrSeed() {
   var meetingNotes = "محتويات الاجتماع:\n" +
     TMR_MISSIONS.map(function (m, i) { return (i + 1) + ". " + m; }).join("\n") +
     "\n\nتارجت العدد";
-  var db = { seeded: true, version: 2, tabs: { meetings: [], missions: [], goals: [], aim: [] } };
+  var db = { seeded: true, version: 2, updatedAt: TMR_SEED_DATE, tabs: { meetings: [], missions: [], goals: [], aim: [] } };
   db.tabs.meetings.push(tmrItem("Meeting No. 1", meetingNotes, TMR_SEED_DATE));
   TMR_MISSIONS.forEach(function (m, i) { db.tabs.missions.push(tmrItem(m, "", TMR_SEED_DATE, TMR_MISSION_PRIORITY[i], i)); });
   db.tabs.goals.push(tmrItem("تارجت العدد", "الهدف العام لعدد الطلاب المطلوب الوصول له.", TMR_SEED_DATE));
@@ -305,8 +326,11 @@ function tmrValidDb(db) {
   var listEl = document.getElementById("list");
   var newTextEl = document.getElementById("newText");
 
+  var applyingCloud = false;
   function save() {
+    if (!applyingCloud) db.updatedAt = new Date().toISOString();
     try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {}
+    if (!applyingCloud) scheduleCloudSave();
   }
   function fmt(iso) {
     if (!iso) return "";
@@ -624,6 +648,257 @@ function tmrValidDb(db) {
     };
     reader.readAsText(f);
   });
+
+
+  /* ---------- Google account sync (private Sheet in user's account) ----------
+     Same OAuth client as Eduneers Tools (same eng-minahanna.github.io
+     origin). drive.file scope: app only sees files it created.
+     Guest mode unchanged: localStorage only. Signed in: state JSON
+     autosaves (debounced) to «Team Manager Responsibilities — بياناتي»;
+     newest updatedAt wins; first sign-in with differing local/cloud
+     asks the user which copy to keep. */
+  var GOOGLE_CLIENT_ID = "1063537921701-5amqoj2gj4vp0ospec6i8fnm82ln9snu.apps.googleusercontent.com";
+  var SHEET_NAME = "Team Manager Responsibilities — بياناتي";
+  var SCOPES = "openid email profile https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/spreadsheets";
+  var tokenClient = null, accessToken = null, userEmail = null, spreadsheetId = null;
+  var cloudTimer = null, cloudSaving = false, cloudQueued = false;
+
+  function syncStatus(msg, kind) {
+    var el = document.getElementById("syncStatus");
+    el.textContent = msg;
+    el.className = "status" + (kind ? " " + kind : "");
+  }
+  function renderSyncBar() {
+    var signedIn = !!(accessToken && userEmail);
+    document.getElementById("loginBtn").hidden = signedIn;
+    var em = document.getElementById("userEmail");
+    em.hidden = !signedIn; em.textContent = signedIn ? userEmail : "";
+    document.getElementById("syncNowBtn").hidden = !signedIn;
+    document.getElementById("logoutBtn").hidden = !signedIn;
+    var link = document.getElementById("sheetLink");
+    if (signedIn && spreadsheetId) {
+      link.href = "https://docs.google.com/spreadsheets/d/" + spreadsheetId;
+      link.hidden = false;
+    } else { link.removeAttribute("href"); link.hidden = true; }
+  }
+  function api(url, opts) {
+    opts = opts || {};
+    opts.headers = Object.assign(
+      { "Authorization": "Bearer " + accessToken, "Content-Type": "application/json" },
+      opts.headers || {});
+    return fetch(url, opts).then(function (r) {
+      if (r.status === 401) { var e = new Error("unauthorized"); e.code = 401; throw e; }
+      if (!r.ok) return r.text().then(function (t) {
+        var e = new Error("HTTP " + r.status + ": " + t.slice(0, 200)); e.code = r.status; throw e;
+      });
+      return r.status === 204 ? {} : r.json();
+    });
+  }
+  function findOrCreateSheet() {
+    var cached = null;
+    try { cached = localStorage.getItem("tmr-sheet-" + userEmail); } catch (e) {}
+    var q = encodeURIComponent(
+      "name = '" + SHEET_NAME.replace(/'/g, "\\'") +
+      "' and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false");
+    return api("https://www.googleapis.com/drive/v3/files?q=" + q +
+               "&fields=files(id,name)&pageSize=10")
+    .then(function (res) {
+      var files = (res && res.files) || [];
+      var found = null;
+      files.forEach(function (f) { if (f.id === cached) found = f; });
+      if (!found && files.length) found = files[0];
+      if (found) return found.id;
+      return api("https://sheets.googleapis.com/v4/spreadsheets", {
+        method: "POST",
+        body: JSON.stringify({
+          properties: { title: SHEET_NAME },
+          sheets: [{ properties: { title: "_state" } }]
+        })
+      }).then(function (created) { return created.spreadsheetId; });
+    })
+    .then(function (id) {
+      spreadsheetId = id;
+      try { localStorage.setItem("tmr-sheet-" + userEmail, id); } catch (e) {}
+      return ensureStateTab(id).then(function () { return id; });
+    });
+  }
+  function ensureStateTab(id) {
+    return api("https://sheets.googleapis.com/v4/spreadsheets/" + id +
+               "?fields=sheets.properties.title")
+    .then(function (meta) {
+      var have = ((meta && meta.sheets) || []).map(function (sh) { return sh.properties.title; });
+      if (have.indexOf("_state") >= 0) return;
+      return api("https://sheets.googleapis.com/v4/spreadsheets/" + id + ":batchUpdate", {
+        method: "POST",
+        body: JSON.stringify({ requests: [{ addSheet: { properties: { title: "_state" } } }] })
+      });
+    });
+  }
+  function loadCloud() {
+    return api("https://sheets.googleapis.com/v4/spreadsheets/" + spreadsheetId +
+               "/values/" + encodeURIComponent("'_state'!A1:A500"))
+    .then(function (res) {
+      var rows = (res && res.values) || [];
+      var json = rows.map(function (r) { return r[0] || ""; }).join("");
+      if (!json) return null;
+      var env = JSON.parse(json);
+      if (!env || !tmrValidDb(env.db)) return null;
+      return env; // {app, updatedAt, db}
+    });
+  }
+  function saveCloud() {
+    if (!accessToken || !spreadsheetId) return Promise.resolve(false);
+    if (cloudSaving) { cloudQueued = true; return Promise.resolve(false); }
+    cloudSaving = true;
+    syncStatus("جاري المزامنة مع الشيت…");
+    var env = { app: "team-manager-responsibilities",
+                updatedAt: db.updatedAt || new Date().toISOString(), db: db };
+    var json = JSON.stringify(env);
+    var chunks = [];
+    for (var i = 0; i < json.length; i += 45000) chunks.push([json.slice(i, i + 45000)]);
+    return api("https://sheets.googleapis.com/v4/spreadsheets/" + spreadsheetId +
+               "/values:batchClear", {
+      method: "POST", body: JSON.stringify({ ranges: ["'_state'!A1:A500"] })
+    }).then(function () {
+      return api("https://sheets.googleapis.com/v4/spreadsheets/" + spreadsheetId +
+                 "/values:batchUpdate", {
+        method: "POST",
+        body: JSON.stringify({ valueInputOption: "RAW",
+          data: [{ range: "'_state'!A1", values: chunks }] })
+      });
+    }).then(function () {
+      cloudSaving = false;
+      try { localStorage.setItem("tmr-synced-" + userEmail, "1"); } catch (e) {}
+      syncStatus("تمت المزامنة ✓ — " + new Date().toLocaleTimeString("ar-EG"), "ok");
+      if (cloudQueued) { cloudQueued = false; scheduleCloudSave(300); }
+      return true;
+    }).catch(function (err) {
+      cloudSaving = false;
+      handleSyncError(err);
+      return false;
+    });
+  }
+  function scheduleCloudSave(delay) {
+    if (!accessToken || !spreadsheetId) return;
+    clearTimeout(cloudTimer);
+    cloudTimer = setTimeout(saveCloud, delay == null ? 1500 : delay);
+  }
+  function applyCloud(env) {
+    applyingCloud = true;
+    try {
+      db = tmrNormalize(env.db);
+      db.updatedAt = env.updatedAt || db.updatedAt;
+      try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {}
+      try { localStorage.setItem("tmr-synced-" + userEmail, "1"); } catch (e) {}
+    } finally { applyingCloud = false; }
+    render();
+  }
+  function sameData(a, b) {
+    return JSON.stringify(a && a.tabs) === JSON.stringify(b && b.tabs);
+  }
+  function reconcile(cloud, isFirstSignIn) {
+    if (!cloud) {
+      syncStatus("أهلاً بيك — جاري رفع بياناتك الحالية للشيت بتاعك…");
+      return saveCloud();
+    }
+    if (sameData(cloud.db, db)) {
+      try { localStorage.setItem("tmr-synced-" + userEmail, "1"); } catch (e) {}
+      syncStatus("بياناتك متزامنة ✓", "ok");
+      return Promise.resolve(true);
+    }
+    var firstTime = false;
+    try { firstTime = !localStorage.getItem("tmr-synced-" + userEmail); } catch (e) {}
+    if (isFirstSignIn && firstTime) {
+      var useCloud = confirm(
+        "لقينا بيانات مختلفة على الجهاز ده وفي الشيت بتاعك.\n\n" +
+        "موافق = ننزّل نسخة الشيت ونستبدل اللي على الجهاز.\n" +
+        "إلغاء = نرفع نسخة الجهاز ده ونستبدل اللي في الشيت.");
+      if (useCloud) {
+        applyCloud(cloud);
+        syncStatus("تم تنزيل بياناتك من الشيت ✓", "ok");
+        return Promise.resolve(true);
+      }
+      return saveCloud();
+    }
+    var cloudTime = Date.parse(cloud.updatedAt || "") || 0;
+    var localTime = Date.parse(db.updatedAt || "") || 0;
+    if (cloudTime > localTime) {
+      applyCloud(cloud);
+      syncStatus("تم تنزيل أحدث بيانات من الشيت ✓", "ok");
+      return Promise.resolve(true);
+    }
+    return saveCloud();
+  }
+  function syncNow(isFirstSignIn) {
+    if (!accessToken || !spreadsheetId) return Promise.resolve(false);
+    syncStatus("جاري المزامنة…");
+    return loadCloud()
+      .then(function (cloud) { return reconcile(cloud, isFirstSignIn); })
+      .catch(handleSyncError);
+  }
+  function handleSyncError(err) {
+    if (err && err.code === 401) {
+      accessToken = null;
+      renderSyncBar();
+      syncStatus("انتهت جلسة تسجيل الدخول — بياناتك محفوظة محلياً، سجّل دخول تاني للمزامنة", "warn");
+    } else {
+      syncStatus("المزامنة ما تمتش (نت أو صلاحيات) — بياناتك محفوظة محلياً وهتتزامن لما ترجع", "warn");
+    }
+    return false;
+  }
+  function onToken(resp) {
+    if (resp.error) {
+      syncStatus("تسجيل الدخول ما كملش: " + resp.error, "warn");
+      return;
+    }
+    accessToken = resp.access_token;
+    syncStatus("جاري تسجيل الدخول…");
+    api("https://www.googleapis.com/oauth2/v3/userinfo")
+    .then(function (info) {
+      userEmail = info.email;
+      return findOrCreateSheet();
+    })
+    .then(function () {
+      renderSyncBar();
+      return syncNow(true);
+    })
+    .catch(handleSyncError);
+  }
+  function initAuth() {
+    var tries = 0;
+    (function waitGis() {
+      if (window.google && google.accounts && google.accounts.oauth2) {
+        tokenClient = google.accounts.oauth2.initTokenClient({
+          client_id: GOOGLE_CLIENT_ID, scope: SCOPES, callback: onToken,
+          error_callback: function (err) {
+            syncStatus("تسجيل الدخول ما كملش (" + ((err && err.type) || "خطأ") +
+              ") — لو المتصفح حجب النافذة المنبثقة اسمح بيها وجرّب تاني", "warn");
+          }
+        });
+      } else if (tries++ < 50) setTimeout(waitGis, 200);
+    })();
+  }
+  document.getElementById("loginBtn").addEventListener("click", function () {
+    if (!tokenClient) {
+      syncStatus("خدمة تسجيل الدخول لسه بتحمّل — جرّب تاني بعد ثواني", "warn");
+      initAuth();
+      return;
+    }
+    tokenClient.requestAccessToken({ prompt: userEmail ? "" : "consent" });
+  });
+  document.getElementById("syncNowBtn").addEventListener("click", function () { syncNow(false); });
+  document.getElementById("logoutBtn").addEventListener("click", function () {
+    if (accessToken && window.google && google.accounts && google.accounts.oauth2)
+      google.accounts.oauth2.revoke(accessToken, function () {});
+    accessToken = null; userEmail = null; spreadsheetId = null;
+    renderSyncBar();
+    syncStatus("تم تسجيل الخروج — بياناتك لسه محفوظة في الشيت بتاعك وعلى الجهاز");
+  });
+  window.addEventListener("online", function () {
+    if (accessToken && spreadsheetId) syncNow(false);
+  });
+  renderSyncBar();
+  initAuth();
 
   render();
 })();
