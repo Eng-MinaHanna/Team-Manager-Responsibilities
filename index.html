@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Team Manager Responsibilities</title>
+<style>
+  :root{
+    --bg:#0e1319; --surface:#161e28; --surface2:#1c2735; --border:#2a394c;
+    --text:#e8eef5; --muted:#93a5ba; --accent:#2ea36b; --accent2:#3b82c4;
+    --danger:#d9534f; --radius:14px;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  body{
+    font-family:"Segoe UI", Tahoma, Arial, sans-serif;
+    background:var(--bg); color:var(--text);
+    max-width:860px; margin:0 auto; padding:16px 14px 60px;
+    line-height:1.6;
+  }
+  header{text-align:center; padding:18px 0 8px;}
+  header h1{font-size:1.55rem; letter-spacing:.3px;}
+  header p{color:var(--muted); font-size:.92rem; margin-top:4px;}
+  nav.tabs{
+    display:flex; gap:6px; justify-content:center; flex-wrap:wrap;
+    background:var(--surface); border:1px solid var(--border);
+    border-radius:999px; padding:6px; margin:16px 0;
+    position:sticky; top:10px; z-index:10;
+  }
+  nav.tabs button{
+    flex:1 1 auto; min-width:76px; border:0; cursor:pointer;
+    background:transparent; color:var(--muted);
+    font-size:1rem; font-weight:600; padding:10px 14px; border-radius:999px;
+  }
+  nav.tabs button.active{background:var(--accent); color:#fff;}
+  .summary{
+    display:flex; justify-content:space-between; align-items:center; gap:10px;
+    color:var(--muted); font-size:.92rem; margin-bottom:10px; flex-wrap:wrap;
+  }
+  .bar{flex:1; min-width:120px; height:9px; background:var(--surface2);
+       border-radius:99px; overflow:hidden;}
+  .bar > div{height:100%; background:var(--accent); width:0%; transition:width .3s;}
+  .addbox{
+    display:flex; gap:8px; margin-bottom:16px;
+  }
+  .addbox input{
+    flex:1; background:var(--surface); border:1px solid var(--border);
+    color:var(--text); border-radius:var(--radius); padding:12px 14px;
+    font-size:1rem; font-family:inherit;
+  }
+  .addbox button, .tools button{
+    background:var(--accent); color:#fff; border:0; cursor:pointer;
+    border-radius:var(--radius); padding:12px 18px; font-size:1rem;
+    font-weight:600; font-family:inherit;
+  }
+  .card{
+    background:var(--surface); border:1px solid var(--border);
+    border-radius:var(--radius); padding:14px 16px; margin-bottom:12px;
+  }
+  .card.done{opacity:.75;}
+  .card .row{display:flex; align-items:flex-start; gap:12px;}
+  .card input[type=checkbox]{
+    width:24px; height:24px; margin-top:3px; flex:0 0 auto;
+    accent-color:var(--accent); cursor:pointer;
+  }
+  .card .text{flex:1; font-size:1.05rem; word-break:break-word; white-space:pre-wrap;}
+  .card.done .text{text-decoration:line-through; color:var(--muted);}
+  .meta{color:var(--muted); font-size:.82rem; margin-top:8px; display:flex;
+        gap:14px; flex-wrap:wrap;}
+  .meta .doneat{color:var(--accent);}
+  .notes{
+    margin-top:10px; background:var(--surface2); border-radius:10px;
+    padding:10px 12px; font-size:.95rem; white-space:pre-wrap;
+    word-break:break-word; color:#cfdae6;
+  }
+  .notes:empty{display:none;}
+  .actions{display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;}
+  .actions button{
+    background:transparent; border:1px solid var(--border); color:var(--muted);
+    border-radius:9px; padding:6px 14px; cursor:pointer; font-size:.88rem;
+    font-family:inherit;
+  }
+  .actions button:hover{color:var(--text); border-color:var(--accent2);}
+  .actions button.del:hover{color:#fff; background:var(--danger); border-color:var(--danger);}
+  textarea.edit{
+    width:100%; background:var(--surface2); border:1px solid var(--border);
+    color:var(--text); border-radius:10px; padding:10px 12px; font-size:1rem;
+    font-family:inherit; min-height:74px; resize:vertical; margin-top:8px;
+  }
+  .empty{color:var(--muted); text-align:center; padding:34px 0;}
+  .tools{
+    display:flex; gap:8px; justify-content:center; margin-top:26px; flex-wrap:wrap;
+  }
+  .tools button{background:var(--surface2); color:var(--text);
+                border:1px solid var(--border); font-weight:500; font-size:.92rem;}
+  footer{color:var(--muted); font-size:.82rem; text-align:center; margin-top:18px;}
+</style>
+</head>
+<body>
+<header>
+  <h1>Team Manager Responsibilities</h1>
+  <p>مسؤوليات مدير الفريق — اجتماعات، مهام، أهداف، والهدف العام</p>
+</header>
+
+<nav class="tabs" id="tabs"></nav>
+
+<div class="summary">
+  <span id="summaryText"></span>
+  <div class="bar"><div id="summaryBar"></div></div>
+</div>
+
+<div class="addbox">
+  <input id="newText" type="text" placeholder="اكتب عنصر جديد هنا...">
+  <button id="addBtn">إضافة +</button>
+</div>
+
+<main id="list"></main>
+
+<div class="tools">
+  <button id="exportBtn">⬇ تصدير نسخة احتياطية (JSON)</button>
+  <button id="importBtn">⬆ استيراد نسخة احتياطية</button>
+  <input id="importFile" type="file" accept="application/json" hidden>
+</div>
+<footer>البيانات بتتحفظ في متصفح الجهاز ده بس (localStorage) — استخدم التصدير والاستيراد للنقل أو النسخ الاحتياطي.</footer>
+
+<script>
+// === CORE START ===
+// Pure data logic (no DOM) so it can be tested headlessly.
+var TMR_TABS = [
+  { id: "meetings", label: "Meetings" },
+  { id: "missions", label: "Missions" },
+  { id: "goals",    label: "Goals" },
+  { id: "aim",      label: "Aim" }
+];
+var TMR_SEED_DATE = "2026-12-19T12:00:00.000Z";
+var TMR_MISSIONS = [
+  "اختيار الفائزين للمنحة (بين الترمين) — م. أحمد سعيد",
+  "قائمة بالورش الهندسية خلال الإجازة بين الترمين",
+  "قائمة بطلاب الهندسة الكهربائية في شيت بالفعل",
+  "قائمة بالتارجت من الأعداد من الجامعة مقارنة بالسنة اللي قبلها",
+  "شيت بالكوادر",
+  "قائمة بالإيفنتات للترم الثاني (Platform Edu)",
+  "LinkedIn: حد تقيل H.V وحد متخصص FTTH (Fiber to the Home) و Solar و Infrastructure",
+  "تقييم الكورسات الـ online بتاعتنا علشان نطورها",
+  "بروتوكول تعاون Stations",
+  "شركات للتعاون على زيارات المصانع (قائمة)",
+  "فلترة المنسقين (Coordinators) وتحديد موعد الانترفيو ليهم",
+  "خطة وسياسة راوند 11 مع الجدول بتاعها",
+  "مراجعة جوائز راوند 9، ومراجعة البوست والتأكد من حصولهم عليها"
+];
+function tmrItem(text, notes, createdAt) {
+  return {
+    id: "id-" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36),
+    text: text,
+    notes: notes || "",
+    createdAt: createdAt || new Date().toISOString(),
+    completedAt: null
+  };
+}
+function tmrSeed() {
+  var meetingNotes = "محتويات الاجتماع:\n" +
+    TMR_MISSIONS.map(function (m, i) { return (i + 1) + ". " + m; }).join("\n") +
+    "\n\nتارجت العدد";
+  var db = { seeded: true, version: 1, tabs: { meetings: [], missions: [], goals: [], aim: [] } };
+  db.tabs.meetings.push(tmrItem("Meeting No. 1", meetingNotes, TMR_SEED_DATE));
+  TMR_MISSIONS.forEach(function (m) { db.tabs.missions.push(tmrItem(m, "", TMR_SEED_DATE)); });
+  db.tabs.goals.push(tmrItem("تارجت العدد", "الهدف العام لعدد الطلاب المطلوب الوصول له.", TMR_SEED_DATE));
+  db.tabs.goals.push(tmrItem("تحقيق تارجت أعداد الطلاب من الجامعة مقارنة بالسنة اللي قبلها", "", TMR_SEED_DATE));
+  db.tabs.goals.push(tmrItem("إطلاق راوند 11 بالخطة والسياسة والجدول بتاعها", "", TMR_SEED_DATE));
+  db.tabs.goals.push(tmrItem("تطوير الكورسات الـ online بعد تقييمها", "", TMR_SEED_DATE));
+  db.tabs.aim.push(tmrItem(
+    "الهدف العام: إدارة مسؤوليات الفريق ومتابعة الاجتماعات والمهام والأهداف أول بأول، " +
+    "بحيث كل مهمة تبقى واضحة ومسجلة بتاريخ دخولها وتاريخ تنفيذها الفعلي، " +
+    "ونحقق تارجت أعداد الطلاب ونطوّر شغل الفريق باستمرار. (النص ده قابل للتعديل — عدّله براحتك)",
+    "", TMR_SEED_DATE));
+  return db;
+}
+function tmrToggle(item, done, nowIso) {
+  item.completedAt = done ? (nowIso || new Date().toISOString()) : null;
+  return item;
+}
+function tmrProgress(items) {
+  var done = items.filter(function (i) { return !!i.completedAt; }).length;
+  return { done: done, total: items.length };
+}
+function tmrEscape(s) {
+  return String(s == null ? "" : s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function tmrValidDb(db) {
+  if (!db || typeof db !== "object" || !db.tabs) return false;
+  return TMR_TABS.every(function (t) { return Array.isArray(db.tabs[t.id]); });
+}
+// === CORE END ===
+
+(function () {
+  var KEY = "tmr-db-v1";
+  var db = null;
+  try {
+    var raw = localStorage.getItem(KEY);
+    if (raw) { var parsed = JSON.parse(raw); if (tmrValidDb(parsed)) db = parsed; }
+  } catch (e) { db = null; }
+  if (!db) { db = tmrSeed(); save(); }
+
+  var current = "missions";
+  var tabsEl = document.getElementById("tabs");
+  var listEl = document.getElementById("list");
+  var newTextEl = document.getElementById("newText");
+
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {}
+  }
+  function fmt(iso) {
+    if (!iso) return "";
+    var d = new Date(iso);
+    if (isNaN(d)) return iso;
+    return d.toLocaleString("ar-EG", { dateStyle: "medium", timeStyle: "short" });
+  }
+
+  function renderTabs() {
+    tabsEl.innerHTML = TMR_TABS.map(function (t) {
+      var p = tmrProgress(db.tabs[t.id]);
+      return '<button data-tab="' + t.id + '"' +
+        (t.id === current ? ' class="active"' : "") + ">" +
+        tmrEscape(t.label) + " (" + p.done + "/" + p.total + ")</button>";
+    }).join("");
+    Array.prototype.forEach.call(tabsEl.querySelectorAll("button"), function (b) {
+      b.addEventListener("click", function () { current = b.getAttribute("data-tab"); render(); });
+    });
+  }
+
+  function render() {
+    renderTabs();
+    var items = db.tabs[current];
+    var p = tmrProgress(items);
+    document.getElementById("summaryText").textContent =
+      "اتعمل " + p.done + " من " + p.total;
+    document.getElementById("summaryBar").style.width =
+      (p.total ? Math.round(p.done * 100 / p.total) : 0) + "%";
+    newTextEl.placeholder = current === "meetings" ? "اكتب اجتماع جديد (مثال: Meeting No. 2)..."
+      : current === "aim" ? "اكتب هدف عام جديد..."
+      : current === "goals" ? "اكتب هدف جديد..." : "اكتب مهمة جديدة...";
+
+    if (!items.length) {
+      listEl.innerHTML = '<div class="empty">مافيش عناصر هنا لسه — ضيف أول عنصر من فوق.</div>';
+      return;
+    }
+    listEl.innerHTML = items.map(function (it) {
+      var done = !!it.completedAt;
+      return '<div class="card' + (done ? " done" : "") + '" data-id="' + tmrEscape(it.id) + '">' +
+        '<div class="row">' +
+          '<input type="checkbox" class="chk"' + (done ? " checked" : "") + ' title="اتعملت">' +
+          '<div class="text">' + tmrEscape(it.text) + "</div>" +
+        "</div>" +
+        '<div class="meta"><span>📅 دخلت: ' + tmrEscape(fmt(it.createdAt)) + "</span>" +
+          (done ? '<span class="doneat">✅ اتعملت: ' + tmrEscape(fmt(it.completedAt)) + "</span>" : "") +
+        "</div>" +
+        '<div class="notes">' + tmrEscape(it.notes) + "</div>" +
+        '<div class="actions">' +
+          '<button class="editBtn">✏️ تعديل</button>' +
+          '<button class="noteBtn">📝 ملاحظات</button>' +
+          '<button class="del">🗑 حذف</button>' +
+        "</div></div>";
+    }).join("");
+
+    Array.prototype.forEach.call(listEl.querySelectorAll(".card"), function (card) {
+      var id = card.getAttribute("data-id");
+      var item = items.filter(function (i) { return i.id === id; })[0];
+      card.querySelector(".chk").addEventListener("change", function (ev) {
+        tmrToggle(item, ev.target.checked); save(); render();
+      });
+      card.querySelector(".del").addEventListener("click", function () {
+        if (confirm("متأكد إنك عايز تحذف العنصر ده؟")) {
+          db.tabs[current] = items.filter(function (i) { return i.id !== id; });
+          save(); render();
+        }
+      });
+      card.querySelector(".editBtn").addEventListener("click", function () {
+        editArea(card, item.text, function (val) {
+          if (val.trim()) { item.text = val.trim(); save(); render(); }
+        });
+      });
+      card.querySelector(".noteBtn").addEventListener("click", function () {
+        editArea(card, item.notes, function (val) {
+          item.notes = val; save(); render();
+        });
+      });
+    });
+  }
+
+  function editArea(card, initial, onSave) {
+    var old = card.querySelector("textarea.edit");
+    if (old) { old.remove(); return; }
+    var ta = document.createElement("textarea");
+    ta.className = "edit"; ta.value = initial || "";
+    var row = document.createElement("div");
+    row.className = "actions";
+    var saveBtn = document.createElement("button"); saveBtn.textContent = "💾 حفظ";
+    var cancelBtn = document.createElement("button"); cancelBtn.textContent = "إلغاء";
+    saveBtn.addEventListener("click", function () { onSave(ta.value); });
+    cancelBtn.addEventListener("click", function () { render(); });
+    row.appendChild(saveBtn); row.appendChild(cancelBtn);
+    card.appendChild(ta); card.appendChild(row);
+    ta.focus();
+  }
+
+  function addItem() {
+    var v = newTextEl.value.trim();
+    if (!v) return;
+    db.tabs[current].unshift(tmrItem(v, ""));
+    newTextEl.value = ""; save(); render();
+  }
+  document.getElementById("addBtn").addEventListener("click", addItem);
+  newTextEl.addEventListener("keydown", function (e) { if (e.key === "Enter") addItem(); });
+
+  document.getElementById("exportBtn").addEventListener("click", function () {
+    var blob = new Blob([JSON.stringify(db, null, 2)], { type: "application/json" });
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "team-manager-responsibilities-backup.json";
+    a.click();
+    URL.revokeObjectURL(a.href);
+  });
+  var importFile = document.getElementById("importFile");
+  document.getElementById("importBtn").addEventListener("click", function () { importFile.click(); });
+  importFile.addEventListener("change", function () {
+    var f = importFile.files[0];
+    if (!f) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      try {
+        var parsed = JSON.parse(reader.result);
+        if (!tmrValidDb(parsed)) { alert("الملف ده مش نسخة احتياطية صالحة."); return; }
+        if (confirm("الاستيراد هيستبدل البيانات الحالية كلها. متأكد؟")) {
+          db = parsed; save(); render();
+          alert("تم الاستيراد بنجاح ✅");
+        }
+      } catch (e) { alert("حصلت مشكلة في قراءة الملف."); }
+      importFile.value = "";
+    };
+    reader.readAsText(f);
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
