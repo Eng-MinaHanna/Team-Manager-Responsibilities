@@ -654,14 +654,33 @@ function tmrValidDb(db) {
      Same OAuth client as Eduneers Tools (same eng-minahanna.github.io
      origin). drive.file scope: app only sees files it created.
      Guest mode unchanged: localStorage only. Signed in: state JSON
-     autosaves (debounced) to «Team Manager Responsibilities — بياناتي»;
-     newest updatedAt wins; first sign-in with differing local/cloud
-     asks the user which copy to keep. */
+     autosaves (debounced) to «Team Manager Responsibilities — بياناتي»
+     and auto-pulls on focus / tab-visible / every 60s, so an edit on
+     the phone shows on the laptop (and vice versa) without a manual
+     sync. A per-account last-synced timestamp tells apart "only this
+     device changed" / "only the sheet changed" from "both changed";
+     both-changed asks the user which copy to keep instead of silently
+     overwriting. First sign-in with differing local/cloud also asks. */
   var GOOGLE_CLIENT_ID = "1063537921701-5amqoj2gj4vp0ospec6i8fnm82ln9snu.apps.googleusercontent.com";
   var SHEET_NAME = "Team Manager Responsibilities — بياناتي";
   var SCOPES = "openid email profile https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/spreadsheets";
   var tokenClient = null, accessToken = null, userEmail = null, spreadsheetId = null;
   var cloudTimer = null, cloudSaving = false, cloudQueued = false;
+  var cloudPulling = false, lastAutoPullAt = 0, lastConflictKey = null, authGen = 0;
+
+  // updatedAt value known to match the sheet, per account. Comparing
+  // local/cloud updatedAt against it shows which side(s) changed
+  // since the last successful sync.
+  function getLastSyncedAt() {
+    if (!userEmail) return null;
+    try { return localStorage.getItem("tmr-last-synced-at-" + userEmail) || null; }
+    catch (e) { return null; }
+  }
+  function setLastSyncedAt(value, email) {
+    var em = email || userEmail;
+    if (!em || !value) return;
+    try { localStorage.setItem("tmr-last-synced-at-" + em, value); } catch (e) {}
+  }
 
   function syncStatus(msg, kind) {
     var el = document.getElementById("syncStatus");
@@ -751,8 +770,10 @@ function tmrValidDb(db) {
     if (cloudSaving) { cloudQueued = true; return Promise.resolve(false); }
     cloudSaving = true;
     syncStatus("جاري المزامنة مع الشيت…");
+    var sentEmail = userEmail;
     var env = { app: "team-manager-responsibilities",
                 updatedAt: db.updatedAt || new Date().toISOString(), db: db };
+    var sentUpdatedAt = env.updatedAt;
     var json = JSON.stringify(env);
     var chunks = [];
     for (var i = 0; i < json.length; i += 45000) chunks.push([json.slice(i, i + 45000)]);
@@ -768,8 +789,13 @@ function tmrValidDb(db) {
       });
     }).then(function () {
       cloudSaving = false;
-      try { localStorage.setItem("tmr-synced-" + userEmail, "1"); } catch (e) {}
-      syncStatus("تمت المزامنة ✓ — " + new Date().toLocaleTimeString("ar-EG"), "ok");
+      try { localStorage.setItem("tmr-synced-" + sentEmail, "1"); } catch (e) {}
+      // The sheet now holds exactly this updatedAt. If the user edited
+      // again while uploading, db.updatedAt has moved past it, which
+      // correctly reads as "local changed" on the next reconcile.
+      setLastSyncedAt(sentUpdatedAt, sentEmail);
+      if (userEmail === sentEmail)
+        syncStatus("تمت المزامنة ✓ — " + new Date().toLocaleTimeString("ar-EG"), "ok");
       if (cloudQueued) { cloudQueued = false; scheduleCloudSave(300); }
       return true;
     }).catch(function (err) {
@@ -781,7 +807,14 @@ function tmrValidDb(db) {
   function scheduleCloudSave(delay) {
     if (!accessToken || !spreadsheetId) return;
     clearTimeout(cloudTimer);
-    cloudTimer = setTimeout(saveCloud, delay == null ? 1500 : delay);
+    cloudTimer = setTimeout(function () {
+      cloudTimer = null;
+      // Push through reconcile (quiet) instead of uploading blindly:
+      // if the other device also changed the sheet since our last
+      // sync, reconcile asks instead of silently overwriting it.
+      if (cloudPulling || cloudSaving) { scheduleCloudSave(2000); return; }
+      syncNow(false, true);
+    }, delay == null ? 1500 : delay);
   }
   function applyCloud(env) {
     applyingCloud = true;
@@ -790,36 +823,73 @@ function tmrValidDb(db) {
       db.updatedAt = env.updatedAt || db.updatedAt;
       try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {}
       try { localStorage.setItem("tmr-synced-" + userEmail, "1"); } catch (e) {}
+      setLastSyncedAt(db.updatedAt);
     } finally { applyingCloud = false; }
     render();
   }
   function sameData(a, b) {
     return JSON.stringify(a && a.tabs) === JSON.stringify(b && b.tabs);
   }
-  function reconcile(cloud, isFirstSignIn) {
+  function askWhichCopy(cloud, bothChanged) {
+    var useCloud = confirm(
+      (bothChanged
+        ? "لقينا تعديلات مختلفة على الجهاز ده وفي الشيت بتاعك — الاتنين اتعدّلوا من آخر مزامنة.\n\n"
+        : "لقينا بيانات مختلفة على الجهاز ده وفي الشيت بتاعك.\n\n") +
+      "موافق = ننزّل نسخة الشيت ونستبدل اللي على الجهاز.\n" +
+      "إلغاء = نرفع نسخة الجهاز ده ونستبدل اللي في الشيت.");
+    if (useCloud) {
+      applyCloud(cloud);
+      syncStatus("تم تنزيل بياناتك من الشيت ✓", "ok");
+      return Promise.resolve(true);
+    }
+    return saveCloud();
+  }
+  // quiet: auto-pull / autosave push. No status flicker when nothing
+  // changed; downloads, uploads, conflicts and errors still show.
+  function reconcile(cloud, isFirstSignIn, quiet) {
     if (!cloud) {
-      syncStatus("أهلاً بيك — جاري رفع بياناتك الحالية للشيت بتاعك…");
+      if (!quiet) syncStatus("أهلاً بيك — جاري رفع بياناتك الحالية للشيت بتاعك…");
       return saveCloud();
     }
     if (sameData(cloud.db, db)) {
+      // Same content: adopt the sheet's timestamp so local, cloud and
+      // last-synced all agree and later edits read as one-sided.
+      var syncedAt = cloud.updatedAt || db.updatedAt;
+      if (db.updatedAt !== syncedAt) {
+        db.updatedAt = syncedAt;
+        try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {}
+      }
       try { localStorage.setItem("tmr-synced-" + userEmail, "1"); } catch (e) {}
-      syncStatus("بياناتك متزامنة ✓", "ok");
+      setLastSyncedAt(syncedAt);
+      if (!quiet) syncStatus("بياناتك متزامنة ✓", "ok");
       return Promise.resolve(true);
+    }
+    var lastSyncedAt = getLastSyncedAt();
+    if (lastSyncedAt) {
+      var localChanged = db.updatedAt !== lastSyncedAt;
+      var cloudChanged = (cloud.updatedAt || null) !== lastSyncedAt;
+      if (cloudChanged && !localChanged) {
+        applyCloud(cloud);
+        syncStatus("تم تنزيل أحدث بيانات من الشيت ✓", "ok");
+        return Promise.resolve(true);
+      }
+      if (localChanged && !cloudChanged) return saveCloud();
+      // Both changed (or data differs although neither timestamp
+      // moved): never overwrite silently — ask. On a quiet auto-pull
+      // ask once per conflict; if it could not be resolved (e.g. the
+      // upload failed), don't re-ask every minute — the manual sync
+      // button asks again.
+      var conflictKey = lastSyncedAt + "|" + db.updatedAt + "|" + cloud.updatedAt;
+      if (quiet && conflictKey === lastConflictKey) {
+        syncStatus("فيه تعديلات مختلفة على الجهاز والشيت — دوس «🔄 مزامنة الآن» واختار النسخة اللي تحتفظ بيها", "warn");
+        return Promise.resolve(false);
+      }
+      lastConflictKey = conflictKey;
+      return askWhichCopy(cloud, true);
     }
     var firstTime = false;
     try { firstTime = !localStorage.getItem("tmr-synced-" + userEmail); } catch (e) {}
-    if (isFirstSignIn && firstTime) {
-      var useCloud = confirm(
-        "لقينا بيانات مختلفة على الجهاز ده وفي الشيت بتاعك.\n\n" +
-        "موافق = ننزّل نسخة الشيت ونستبدل اللي على الجهاز.\n" +
-        "إلغاء = نرفع نسخة الجهاز ده ونستبدل اللي في الشيت.");
-      if (useCloud) {
-        applyCloud(cloud);
-        syncStatus("تم تنزيل بياناتك من الشيت ✓", "ok");
-        return Promise.resolve(true);
-      }
-      return saveCloud();
-    }
+    if (isFirstSignIn && firstTime) return askWhichCopy(cloud, false);
     var cloudTime = Date.parse(cloud.updatedAt || "") || 0;
     var localTime = Date.parse(db.updatedAt || "") || 0;
     if (cloudTime > localTime) {
@@ -829,12 +899,68 @@ function tmrValidDb(db) {
     }
     return saveCloud();
   }
-  function syncNow(isFirstSignIn) {
-    if (!accessToken || !spreadsheetId) return Promise.resolve(false);
-    syncStatus("جاري المزامنة…");
-    return loadCloud()
-      .then(function (cloud) { return reconcile(cloud, isFirstSignIn); })
-      .catch(handleSyncError);
+  function syncNow(isFirstSignIn, quiet) {
+    if (!accessToken || !spreadsheetId || cloudPulling) return Promise.resolve(false);
+    cloudPulling = true;
+    var gen = authGen;
+    if (!quiet) syncStatus("جاري المزامنة…");
+    function attempt(retried) {
+      return loadCloud().then(function (cloud) {
+        if (gen !== authGen) return false; // logged out / re-login mid-sync
+        // An empty sheet while we know data was synced before is most
+        // likely the other device mid-upload (clear-then-write is not
+        // atomic): wait and re-read once instead of uploading over it.
+        if (!cloud && !retried && getLastSyncedAt())
+          return new Promise(function (resolve) { setTimeout(resolve, 1500); })
+            .then(function () { return attempt(true); });
+        return reconcile(cloud, isFirstSignIn, quiet);
+      }).catch(function (err) {
+        if (gen !== authGen) return false;
+        // Half-written JSON from the other device's upload: one quiet
+        // retry before showing an error.
+        if (!retried && quiet && err instanceof SyntaxError)
+          return new Promise(function (resolve) { setTimeout(resolve, 1500); })
+            .then(function () { return attempt(true); });
+        return handleSyncError(err);
+      });
+    }
+    return attempt(false).then(function (result) {
+      cloudPulling = false;
+      return result;
+    }, function (err) {
+      cloudPulling = false;
+      throw err;
+    });
+  }
+  function isTyping() {
+    // render() rebuilds the list, so pulling now could wipe an open
+    // edit box / unsaved text. Checkboxes etc. hold no text, so a
+    // focused checkbox after ticking a task must not block syncing.
+    if (listEl.querySelector("textarea.edit")) return true;
+    var el = document.activeElement;
+    if (!el) return false;
+    if (el.isContentEditable) return true;
+    var tag = (el.tagName || "").toUpperCase();
+    if (tag === "TEXTAREA") return true;
+    if (tag === "INPUT") {
+      var type = (el.type || "text").toLowerCase();
+      return ["checkbox", "radio", "button", "submit", "reset",
+              "file", "hidden", "image"].indexOf(type) < 0;
+    }
+    return false;
+  }
+  function autoPull() {
+    if (!accessToken || !spreadsheetId) return;
+    if (cloudSaving || cloudPulling || cloudTimer) return;
+    if (document.visibilityState ? document.visibilityState !== "visible"
+                                  : document.hidden) return;
+    if (isTyping()) return;
+    if (document.body && document.body.classList &&
+        document.body.classList.contains("dragging")) return;
+    var now = Date.now();
+    if (now - lastAutoPullAt < 2000) return; // focus + visibility double-fire
+    lastAutoPullAt = now;
+    syncNow(false, true);
   }
   function handleSyncError(err) {
     if (err && err.code === 401) {
@@ -851,6 +977,7 @@ function tmrValidDb(db) {
       syncStatus("تسجيل الدخول ما كملش: " + resp.error, "warn");
       return;
     }
+    authGen++;
     accessToken = resp.access_token;
     syncStatus("جاري تسجيل الدخول…");
     api("https://www.googleapis.com/oauth2/v3/userinfo")
@@ -890,6 +1017,9 @@ function tmrValidDb(db) {
   document.getElementById("logoutBtn").addEventListener("click", function () {
     if (accessToken && window.google && google.accounts && google.accounts.oauth2)
       google.accounts.oauth2.revoke(accessToken, function () {});
+    authGen++;
+    clearTimeout(cloudTimer); cloudTimer = null; cloudQueued = false;
+    lastConflictKey = null; lastAutoPullAt = 0;
     accessToken = null; userEmail = null; spreadsheetId = null;
     renderSyncBar();
     syncStatus("تم تسجيل الخروج — بياناتك لسه محفوظة في الشيت بتاعك وعلى الجهاز");
@@ -897,6 +1027,13 @@ function tmrValidDb(db) {
   window.addEventListener("online", function () {
     if (accessToken && spreadsheetId) syncNow(false);
   });
+  // Auto-pull: coming back to the tab/window, or once a minute while
+  // it stays open and visible, quietly fetch the other device's edits.
+  window.addEventListener("focus", autoPull);
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) autoPull();
+  });
+  setInterval(autoPull, 60000);
   renderSyncBar();
   initAuth();
 
