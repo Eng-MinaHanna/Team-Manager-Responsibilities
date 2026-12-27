@@ -38,7 +38,7 @@
   }
   .bar{flex:1; min-width:120px; height:9px; background:var(--surface2);
        border-radius:99px; overflow:hidden;}
-  .bar > div{height:100%; background:var(--accent); width:0%; transition:width .3s;}
+  .bar > div{height:100%; background:var(--accent); width:100%; transform:scaleX(0); transform-origin:100% 50%; transition:transform .3s cubic-bezier(.22,1,.36,1);}
   .addbox{
     display:flex; gap:8px; margin-bottom:16px;
   }
@@ -112,7 +112,7 @@
   .drag-handle:hover{color:var(--text); background:var(--surface2);}
   .drag-handle:active{cursor:grabbing;}
   .card.drag-source{opacity:.35;}
-  .drag-clone{position:fixed; z-index:1000; pointer-events:none; margin:0;
+  .drag-clone{position:fixed; left:0; top:0; z-index:1000; pointer-events:none; margin:0; will-change:transform;
     box-shadow:0 14px 34px rgba(0,0,0,.55); transform:rotate(-1deg); opacity:.96;}
   .drop-placeholder{border:2px dashed var(--accent); border-radius:var(--radius);
     background:rgba(46,163,107,.10); margin-bottom:12px;}
@@ -323,6 +323,34 @@ function tmrValidDb(db) {
 
   var current = "missions";
   var prioFilter = "all";
+
+  /* Android/system back = undo the last in-site tap (tab, priority
+     filter, inline edit) instead of leaving the site. One deduped
+     history entry per change; popstate restores it. At the initial
+     entry back keeps its normal meaning (exit). */
+  var lastEdit = null;
+  function navState(extra) {
+    var st = { tmr: 1, tab: current, filter: prioFilter };
+    if (extra) for (var k in extra) st[k] = extra[k];
+    return st;
+  }
+  function navPush(extra) {
+    var st = navState(extra), cur = history.state || {};
+    if (cur.tmr && cur.tab === st.tab && cur.filter === st.filter &&
+        (cur.edit || null) === (st.edit || null)) return;
+    try { history.pushState(st, ""); } catch (e) {}
+  }
+  try { history.replaceState(navState(), ""); } catch (e) {}
+  window.addEventListener("popstate", function (e) {
+    var st = e.state || {};
+    if (!st.tmr) return;
+    var validTab = TMR_TABS.some(function (t) { return t.id === st.tab; });
+    if (validTab) current = st.tab;
+    if (st.filter === "all" || tmrValidPriority(st.filter)) prioFilter = st.filter;
+    render();
+    if (st.edit && lastEdit && lastEdit.key === st.edit &&
+        !listEl.querySelector("textarea.edit")) lastEdit.open(false);
+  });
   var tabsEl = document.getElementById("tabs");
   var listEl = document.getElementById("list");
   var newTextEl = document.getElementById("newText");
@@ -348,7 +376,7 @@ function tmrValidDb(db) {
         tmrEscape(t.label) + " (" + p.done + "/" + p.total + ")</button>";
     }).join("");
     Array.prototype.forEach.call(tabsEl.querySelectorAll("button"), function (b) {
-      b.addEventListener("click", function () { current = b.getAttribute("data-tab"); render(); });
+      b.addEventListener("click", function () { current = b.getAttribute("data-tab"); render(); navPush(); });
     });
   }
 
@@ -365,7 +393,7 @@ function tmrValidDb(db) {
         ">" + o.label + " (" + n + ")</button>";
     }).join("");
     Array.prototype.forEach.call(el.querySelectorAll("button"), function (b) {
-      b.addEventListener("click", function () { prioFilter = b.getAttribute("data-f"); render(); });
+      b.addEventListener("click", function () { prioFilter = b.getAttribute("data-f"); render(); navPush(); });
     });
   }
 
@@ -380,8 +408,8 @@ function tmrValidDb(db) {
     var p = tmrProgress(allItems);
     document.getElementById("summaryText").textContent =
       "اتعمل " + p.done + " من " + p.total;
-    document.getElementById("summaryBar").style.width =
-      (p.total ? Math.round(p.done * 100 / p.total) : 0) + "%";
+    document.getElementById("summaryBar").style.transform =
+      "scaleX(" + (p.total ? p.done / p.total : 0) + ")";
     newTextEl.placeholder = current === "meetings" ? "اكتب اجتماع جديد (مثال: Meeting No. 2)..."
       : current === "aim" ? "اكتب هدف عام جديد..."
       : current === "goals" ? "اكتب هدف جديد..." : "اكتب مهمة جديدة...";
@@ -483,12 +511,12 @@ function tmrValidDb(db) {
       card.querySelector(".editBtn").addEventListener("click", function () {
         editArea(card, item.text, function (val) {
           if (val.trim()) { item.text = val.trim(); save(); render(); }
-        });
+        }, id + ":text");
       });
       card.querySelector(".noteBtn").addEventListener("click", function () {
         editArea(card, item.notes, function (val) {
           item.notes = val; save(); render();
-        });
+        }, id + ":notes");
       });
     });
   }
@@ -502,11 +530,11 @@ function tmrValidDb(db) {
     var offsetX = startX - rect.left, offsetY = startY - rect.top;
     var clone = null, placeholder = null, active = false;
     var pointerId = ev.pointerId;
+    var rafId = 0, pendingMove = null;
 
-    function onMove(e) {
-      if (e.pointerId !== pointerId) return;
+    function applyMove(x, y) {
       if (!active) {
-        if (Math.abs(e.clientX - startX) + Math.abs(e.clientY - startY) < 6) return;
+        if (Math.abs(x - startX) + Math.abs(y - startY) < 6) return;
         active = true;
         document.body.classList.add("dragging");
         clone = card.cloneNode(true);
@@ -520,13 +548,21 @@ function tmrValidDb(db) {
         card.classList.add("drag-source");
         card.style.display = "none";
       }
-      e.preventDefault();
-      clone.style.left = (e.clientX - offsetX) + "px";
-      clone.style.top = (e.clientY - offsetY) + "px";
+      clone.style.transform = "translate(" + (x - offsetX) + "px," +
+        (y - offsetY) + "px) rotate(-1deg)";
       // auto-scroll near viewport edges (helps long lists on touch)
-      if (e.clientY < 70) window.scrollBy(0, -14);
-      else if (e.clientY > window.innerHeight - 70) window.scrollBy(0, 14);
-      positionPlaceholder(e.clientX, e.clientY);
+      if (y < 70) window.scrollBy(0, -14);
+      else if (y > window.innerHeight - 70) window.scrollBy(0, 14);
+      positionPlaceholder(x, y);
+    }
+    function onMove(e) {
+      if (e.pointerId !== pointerId) return;
+      e.preventDefault();
+      pendingMove = { x: e.clientX, y: e.clientY };
+      if (!rafId) rafId = requestAnimationFrame(function () {
+        rafId = 0;
+        if (pendingMove) { var p = pendingMove; pendingMove = null; applyMove(p.x, p.y); }
+      });
     }
 
     function positionPlaceholder(x, y) {
@@ -557,6 +593,8 @@ function tmrValidDb(db) {
     }
 
     function finish(commit) {
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+      if (pendingMove) { var p = pendingMove; pendingMove = null; applyMove(p.x, p.y); }
       document.removeEventListener("pointermove", onMove);
       document.removeEventListener("pointerup", onUp);
       document.removeEventListener("pointercancel", onCancel);
@@ -594,20 +632,31 @@ function tmrValidDb(db) {
     document.addEventListener("pointercancel", onCancel);
   }
 
-  function editArea(card, initial, onSave) {
+  function editArea(card, initial, onSave, editKey, push) {
     var old = card.querySelector("textarea.edit");
-    if (old) { old.remove(); return; }
+    if (old) {
+      if (history.state && history.state.edit) { try { history.back(); return; } catch (e) {} }
+      render(); return;
+    }
+    lastEdit = { key: editKey, open: function (p) {
+      var fresh = listEl.querySelector('.card[data-id="' + editKey.split(":")[0] + '"]');
+      if (fresh) editArea(fresh, initial, onSave, editKey, p);
+    } };
     var ta = document.createElement("textarea");
     ta.className = "edit"; ta.value = initial || "";
     var row = document.createElement("div");
     row.className = "actions";
     var saveBtn = document.createElement("button"); saveBtn.textContent = "💾 حفظ";
     var cancelBtn = document.createElement("button"); cancelBtn.textContent = "إلغاء";
-    saveBtn.addEventListener("click", function () { onSave(ta.value); });
-    cancelBtn.addEventListener("click", function () { render(); });
+    function consumeEditEntry() {
+      if (history.state && history.state.edit) { try { history.back(); } catch (e) {} }
+    }
+    saveBtn.addEventListener("click", function () { onSave(ta.value); consumeEditEntry(); });
+    cancelBtn.addEventListener("click", function () { render(); consumeEditEntry(); });
     row.appendChild(saveBtn); row.appendChild(cancelBtn);
     card.appendChild(ta); card.appendChild(row);
     ta.focus();
+    if (push !== false && editKey) navPush({ edit: editKey });
   }
 
   function addItem() {
