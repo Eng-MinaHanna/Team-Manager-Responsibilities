@@ -166,15 +166,46 @@
   #themeBtn{position:absolute;top:14px;inset-inline-end:0;min-width:48px;min-height:48px;
     border-radius:14px;border:1px solid var(--border);background:var(--surface);
     color:var(--text);font-size:19px;cursor:pointer}
+  /* روابط Vercel: درج جانبي بنفس الثيم (2026-12-28) */
+  header{padding-inline:56px}
+  #menuBtn{position:absolute;top:14px;inset-inline-start:0;min-width:48px;min-height:48px;
+    border-radius:14px;border:1px solid var(--border);background:var(--surface);
+    color:var(--text);font-size:19px;cursor:pointer}
+  .vercel-overlay{position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.55)}
+  .vercel-drawer{position:fixed;top:0;inset-inline-start:0;z-index:50;width:min(330px,88vw);
+    height:100dvh;overflow:auto;overscroll-behavior:contain;padding:18px 16px 24px;
+    background:var(--surface);color:var(--text);border-inline-end:1px solid var(--border);
+    box-shadow:0 0 40px rgba(0,0,0,.35)}
+  .vercel-drawer-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px}
+  .vercel-drawer-head h2{margin:0;font-size:19px}
+  #vercelClose{min-width:48px;min-height:48px;border-radius:14px;border:1px solid var(--border);
+    background:var(--surface2);color:var(--text);font-size:20px;cursor:pointer}
+  .vercel-link{display:flex;align-items:center;gap:10px;min-height:52px;padding:10px 14px;
+    margin-bottom:8px;border:1px solid var(--border);border-radius:14px;background:var(--surface2);
+    color:var(--text);font-weight:700;text-decoration:none}
+  .vercel-link:hover{border-color:var(--accent2)}
+  .vercel-link:active{transform:scale(.98)}
 </style>
 <link rel="stylesheet" href="theme-layer.css?v=2026-12-28.contrast1">
 </head>
 <body>
 <header>
+  <button id="menuBtn" type="button" aria-label="فتح قائمة روابط Vercel" aria-expanded="false">☰</button>
   <button id="themeBtn" type="button" aria-label="تبديل الوضع الفاتح والغامق">☀️</button>
   <h1>Team Manager Responsibilities</h1>
   <p>مسؤوليات مدير الفريق — اجتماعات، مهام، أهداف، والهدف العام</p>
 </header>
+
+<div class="vercel-overlay" id="vercelOverlay" hidden></div>
+<aside class="vercel-drawer" id="vercelDrawer" hidden aria-label="روابط Vercel">
+  <div class="vercel-drawer-head"><h2>▲ روابط Vercel</h2><button id="vercelClose" type="button" aria-label="إغلاق القائمة">×</button></div>
+  <a class="vercel-link" href="https://eduneers-platform-mina-hannas-projects.vercel.app"><span aria-hidden="true">⚡</span> منصة Eduneers</a>
+  <a class="vercel-link" href="https://eduneers-dashboard.vercel.app"><span aria-hidden="true">🧭</span> داش بورد Eduneers</a>
+  <a class="vercel-link" href="https://eduneers-grades.vercel.app"><span aria-hidden="true">🎯</span> الدرجات</a>
+  <a class="vercel-link" href="https://eduneers-attendance.vercel.app"><span aria-hidden="true">✅</span> الحضور</a>
+  <a class="vercel-link" href="https://eduneers-owner.vercel.app"><span aria-hidden="true">👑</span> داشبورد المالك</a>
+  <a class="vercel-link" href="https://eduneers-tools.vercel.app"><span aria-hidden="true">🧮</span> Eduneers Tools</a>
+</aside>
 
 <div class="syncbar" id="syncBar">
   <span class="status" id="syncStatus">الحفظ المحلي شغال على الجهاز ده — سجّل دخول بجوجل للمزامنة بين الفون واللاب</span>
@@ -1157,5 +1188,11 @@ function tmrValidDb(db) {
 <script defer src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script>
 <script defer src="theme-motion.js?v=2026-12-27.scroll1"></script>
 <script>(function(){var b=document.getElementById('themeBtn');function sync(){b.textContent=document.documentElement.dataset.theme==='dark'?'☀️':'🌙'}b.addEventListener('click',function(){var t=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=t;document.documentElement.style.background=t==='light'?'#f4f6fb':'#0e1319';try{['eduneers_theme','eduneers_owner_theme','gk-theme','eduneers_dashboard_theme','eduneers-theme'].forEach(function(k){localStorage.setItem(k,t)})}catch(e){}sync()});sync()})()</script>
+<script>(function(){var d=document.getElementById('vercelDrawer'),o=document.getElementById('vercelOverlay'),m=document.getElementById('menuBtn');
+function set(open){d.hidden=!open;o.hidden=!open;m.setAttribute('aria-expanded',open?'true':'false');document.body.style.overflow=open?'hidden':''}
+m.addEventListener('click',function(){set(true)});
+document.getElementById('vercelClose').addEventListener('click',function(){set(false)});
+o.addEventListener('click',function(){set(false)});
+document.addEventListener('keydown',function(e){if(e.key==='Escape'&&!d.hidden)set(false)})})()</script>
 </body>
 </html>
