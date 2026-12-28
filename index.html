@@ -1,9 +1,10 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl">
+<html lang="ar" dir="rtl" data-theme="dark">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Team Manager Responsibilities</title>
+<script>(function(){var t=null;try{t=localStorage.getItem('eduneers_theme')||localStorage.getItem('eduneers_owner_theme')||localStorage.getItem('gk-theme')||localStorage.getItem('eduneers_dashboard_theme')||localStorage.getItem('eduneers-theme')}catch(e){}if(t!=='light'&&t!=='dark')t='dark';document.documentElement.dataset.theme=t;document.documentElement.style.background=t==='light'?'#f4f6fb':'#0e1319'})()</script>
 <style>
   :root{
     --bg:#0e1319; --surface:#161e28; --surface2:#1c2735; --border:#2a394c;
@@ -134,11 +135,43 @@
     border-radius:9px; padding:7px 14px; cursor:pointer; font-family:inherit; font-size:.9rem; text-decoration:none;}
   .syncbar button.primary{background:var(--accent2); color:#fff; border-color:var(--accent2); font-weight:700;}
   .syncbar [hidden]{display:none !important;}
+
+  /* Contrast audit 2026-12-28: light mode (was dark-only). Inactive tabs
+     light #33405a on #ffffff / dark #c3d2e4 on #161e28; active/primary
+     white on darkened accent (>=4.5:1, was 3.2:1 on #2ea36b). */
+  html[data-theme="light"]{
+    color-scheme:light;
+    --bg:#f4f6fb; --surface:#ffffff; --surface2:#eef1f9; --border:#d7deec;
+    --text:#1c2333; --muted:#4b5870; --accent:#137a3f; --accent2:#2563a8;
+    --danger:#b3261e;
+  }
+  html[data-theme="dark"]{color-scheme:dark; --accent:#1e7d4f; --accent2:#2563a8}
+  nav.tabs button{color:#c3d2e4}
+  html[data-theme="light"] nav.tabs button{color:#33405a}
+  nav.tabs button.active{color:#ffffff}
+  .filters button{color:#c3d2e4}
+  html[data-theme="light"] .filters button{color:#33405a}
+  .filters button.active{color:#ffffff}
+  .notes{color:var(--text)}
+  .meta .doneat{color:#5eead4}
+  html[data-theme="light"] .meta .doneat{color:#137a3f}
+  .syncbar .status.ok{color:#5eead4}
+  html[data-theme="light"] .syncbar .status.ok{color:#137a3f}
+  html[data-theme="light"] .syncbar .status.warn{color:#92400e}
+  html[data-theme="light"] .prio-high{background:#fdecec;color:#8c1d18;border-color:#e5a49e}
+  html[data-theme="light"] .prio-medium{background:#fef3c7;color:#92400e;border-color:#d9b45b}
+  html[data-theme="light"] .prio-low{background:#e0ecfb;color:#1e4f82;border-color:#9dbfe6}
+  input::placeholder,textarea::placeholder{color:var(--muted);opacity:1}
+  header{position:relative}
+  #themeBtn{position:absolute;top:14px;inset-inline-end:0;min-width:48px;min-height:48px;
+    border-radius:14px;border:1px solid var(--border);background:var(--surface);
+    color:var(--text);font-size:19px;cursor:pointer}
 </style>
-<link rel="stylesheet" href="theme-layer.css?v=2026-12-27.scroll1">
+<link rel="stylesheet" href="theme-layer.css?v=2026-12-28.contrast1">
 </head>
 <body>
 <header>
+  <button id="themeBtn" type="button" aria-label="تبديل الوضع الفاتح والغامق">☀️</button>
   <h1>Team Manager Responsibilities</h1>
   <p>مسؤوليات مدير الفريق — اجتماعات، مهام، أهداف، والهدف العام</p>
 </header>
@@ -1123,5 +1156,6 @@ function tmrValidDb(db) {
 </script>
 <script defer src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script>
 <script defer src="theme-motion.js?v=2026-12-27.scroll1"></script>
+<script>(function(){var b=document.getElementById('themeBtn');function sync(){b.textContent=document.documentElement.dataset.theme==='dark'?'☀️':'🌙'}b.addEventListener('click',function(){var t=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=t;document.documentElement.style.background=t==='light'?'#f4f6fb':'#0e1319';try{['eduneers_theme','eduneers_owner_theme','gk-theme','eduneers_dashboard_theme','eduneers-theme'].forEach(function(k){localStorage.setItem(k,t)})}catch(e){}sync()});sync()})()</script>
 </body>
 </html>
